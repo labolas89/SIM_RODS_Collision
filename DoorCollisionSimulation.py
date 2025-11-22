@@ -13,11 +13,11 @@ plt.rcParams['axes.unicode_minus'] =False
 
 class DoorGeometryLoader:
     def __init__(self):
-        # [Line_Index][Point_Index] = (x_thick, y_len, z_height)
-        # Sim Frame: X=Thickness(Bulge), Y=Length(Radius), Z=Height
+        # [Line_Index][Point_Index] = (x_len, y_thick, z_height)
+        # Sim Frame: X=Length(Radius), Y=Thickness(Bulge), Z=Height
         self.strips = [] 
-        self.min_y = 0.0
-        self.max_y = 0.0
+        self.min_x = 0.0
+        self.max_x = 0.0
         self.min_z = 0.0
         self.max_z = 0.0
 
@@ -66,13 +66,13 @@ class DoorGeometryLoader:
                     u_y = eval(coords_str[1])
                     u_z = eval(coords_str[2])
                     
-                    # Sim Frame Mapping:
-                    # Sim Y (Length) = abs(u_x) (Distance from hinge)
-                    # Sim X (Thickness) = u_y
+                    # Sim Frame Mapping (X=Length, Y=Thickness):
+                    # Sim X (Length) = abs(u_x) (Distance from hinge)
+                    # Sim Y (Thickness) = u_y
                     # Sim Z (Height) = u_z
                     
-                    sim_y = abs(u_x)
-                    sim_x = u_y
+                    sim_x = abs(u_x)
+                    sim_y = u_y
                     sim_z = u_z
                     
                     strip_points.append((sim_x, sim_y, sim_z))
@@ -88,24 +88,24 @@ class DoorGeometryLoader:
         # 전체 범위 계산
         all_pts = [p for s in self.strips for p in s]
         if all_pts:
-            self.min_y = min(p[1] for p in all_pts)
-            self.max_y = max(p[1] for p in all_pts)
+            self.min_x = min(p[0] for p in all_pts)
+            self.max_x = max(p[0] for p in all_pts)
             self.min_z = min(p[2] for p in all_pts)
             self.max_z = max(p[2] for p in all_pts)
             
-        # Strip을 Y(Length) 순서로 정렬 (Interpolation 용)
-        self.strips.sort(key=lambda s: s[0][1] if len(s)>0 else 0)
+        # Strip을 X(Length) 순서로 정렬 (Interpolation 용)
+        self.strips.sort(key=lambda s: s[0][0] if len(s)>0 else 0)
 
-    def get_bulge_at(self, y_query, z_query):
+    def get_bulge_at(self, x_query, z_query):
         """
-        (y, z) 위치에서의 두께(x)를 이중 선형 보간으로 계산
+        (x, z) 위치에서의 두께(y)를 이중 선형 보간으로 계산
         """
-        # 1. Y축(길이) 방향에서 인접한 두 Strip 찾기
+        # 1. X축(길이) 방향에서 인접한 두 Strip 찾기
         if not self.strips: return 0.0
         
         # 범위 밖 처리
-        if y_query > self.max_y: y_query = self.max_y
-        if y_query < self.min_y: y_query = self.min_y
+        if x_query > self.max_x: x_query = self.max_x
+        if x_query < self.min_x: x_query = self.min_x
         if z_query > self.max_z: z_query = self.max_z
         if z_query < self.min_z: z_query = self.min_z
 
@@ -114,19 +114,20 @@ class DoorGeometryLoader:
         
         # Binary search or simple loop for strips
         for i in range(len(self.strips) - 1):
-            y1 = self.strips[i][0][1] # 해당 스트립의 대략적 Y (첫점 기준)
-            y2 = self.strips[i+1][0][1]
+            # 해당 스트립의 대략적 X (첫점 기준)
+            x1 = self.strips[i][0][0]
+            x2 = self.strips[i+1][0][0]
             
-            # 평균 Y값으로 비교
-            avg_y1 = np.mean([p[1] for p in self.strips[i]])
-            avg_y2 = np.mean([p[1] for p in self.strips[i+1]])
+            # 평균 X값으로 비교
+            avg_x1 = np.mean([p[0] for p in self.strips[i]])
+            avg_x2 = np.mean([p[0] for p in self.strips[i+1]])
             
-            if avg_y1 <= y_query <= avg_y2:
+            if avg_x1 <= x_query <= avg_x2:
                 left_strip = self.strips[i]
                 right_strip = self.strips[i+1]
                 break
         
-        # 2. 각 Strip 내에서 Z축(높이) 보간하여 해당 Y위치의 X값 추정
+        # 2. 각 Strip 내에서 Z축(높이) 보간하여 해당 X위치의 Y값 추정
         def interpolate_z(strip, z):
             # Strip 내에서 z 앞뒤 포인트 찾기
             for j in range(len(strip)-1):
@@ -142,17 +143,17 @@ class DoorGeometryLoader:
             if z < strip[0][2]: return strip[0][0], strip[0][1]
             return strip[-1][0], strip[-1][1]
 
-        x_l, y_l = interpolate_z(left_strip, z_query)
-        x_r, y_r = interpolate_z(right_strip, z_query)
+        x_l_len, y_l_thick = interpolate_z(left_strip, z_query)
+        x_r_len, y_r_thick = interpolate_z(right_strip, z_query)
         
-        # 3. Y축 방향 보간
-        if abs(y_r - y_l) < 1e-6:
-            return x_l
+        # 3. X축 방향 보간
+        if abs(x_r_len - x_l_len) < 1e-6:
+            return y_l_thick
             
-        ratio_y = (y_query - y_l) / (y_r - y_l)
-        final_x = x_l + ratio_y * (x_r - x_l)
+        ratio_x = (x_query - x_l_len) / (x_r_len - x_l_len)
+        final_y = y_l_thick + ratio_x * (y_r_thick - y_l_thick)
         
-        return final_x
+        return final_y
 
 # ==========================================
 # 2. 시스템 설정
@@ -168,7 +169,7 @@ class Config:
     MAX_OPEN_ANGLE = 60     # 최대 개방 각도
     SAFETY_MARGIN = 0.20    # 충돌 후 남길 여유 거리 (m)
     SIGMA_SCALE = 2.0       # 타원체 크기 (2 sigma = 95% 신뢰구간)
-    SLICE_COUNT = 7         # 수직 단면 검사 해상도 (높을수록 정밀)
+    SLICE_COUNT = 3         # 수직 단면 검사 해상도 (높을수록 정밀)
     
     # 성능 최적화용 필터링 상수
     # 도어의 최대 두께(Bulge) 추정치. 
@@ -215,7 +216,7 @@ class DoorSystem:
         
         # 로드된 데이터에 맞춰 시스템 설정 자동 갱신
         if self.geo_loader.strips:
-            Config.DOOR_WIDTH = self.geo_loader.max_y
+            Config.DOOR_WIDTH = self.geo_loader.max_x
             Config.DOOR_HEIGHT = self.geo_loader.max_z - self.geo_loader.min_z
             Config.DOOR_Z_BOTTOM = self.geo_loader.min_z
             print(f"[System] Geometry Loaded: Width={Config.DOOR_WIDTH:.2f}m, Height Range=[{Config.DOOR_Z_BOTTOM:.2f}, {self.geo_loader.max_z:.2f}]")
@@ -309,10 +310,11 @@ class DoorSystem:
                     
                     # 충돌 지점 좌표 계산 (시각화용)
                     rad = np.radians(calc_angle)
-                    # 도어 좌표계(Local)에서 회전 변환(Global)
-                    # X_local = bulge, Y_local = radius
-                    c_x = bulge_val * np.cos(rad) + target_door_r * np.sin(rad)
-                    c_y = -bulge_val * np.sin(rad) + target_door_r * np.cos(rad)
+                    # 도어 좌표계(Local: x=length, y=bulge)에서 회전 변환(Global)
+                    # Global X = LocalX*sin + LocalY*cos (Lateral)
+                    # Global Y = LocalX*cos - LocalY*sin (Forward)
+                    c_x = target_door_r * np.sin(rad) + bulge_val * np.cos(rad)
+                    c_y = target_door_r * np.cos(rad) - bulge_val * np.sin(rad)
                     
                     best_slice = (calc_angle, (c_x, c_y, z_h), z_h)
 
@@ -373,17 +375,17 @@ def visualize_scenario(trackers, door_sys, title):
     stop_rad = np.radians(door_sys.final_stop_angle)
     
     # 시각화를 위해 도어 길이 방향으로 점들을 찍어서 연결
-    y_samples = np.linspace(0, Config.DOOR_WIDTH, 30)
+    x_samples = np.linspace(0, Config.DOOR_WIDTH, 30)
     door_curve_x, door_curve_y = [], []
     
     # 시각화 높이는 '가장 튀어나온 높이' 근처로 잡음 (대략 0.7m?)
     vis_z = 0.7
     
-    for y_s in y_samples:
-        bulge = door_sys.geo_loader.get_bulge_at(y_s, vis_z)
-        # 회전 변환
-        gx = bulge * np.cos(stop_rad) + y_s * np.sin(stop_rad)
-        gy = -bulge * np.sin(stop_rad) + y_s * np.cos(stop_rad)
+    for x_len in x_samples:
+        bulge = door_sys.geo_loader.get_bulge_at(x_len, vis_z)
+        # 회전 변환 (Local: x=length, y=bulge -> Global)
+        gx = x_len * np.sin(stop_rad) + bulge * np.cos(stop_rad)
+        gy = x_len * np.cos(stop_rad) - bulge * np.sin(stop_rad)
         door_curve_x.append(gx)
         door_curve_y.append(gy)
     
@@ -405,19 +407,20 @@ def visualize_scenario(trackers, door_sys, title):
     ax2 = fig.add_subplot(122, projection='3d')
     
     # 도어 메쉬 생성 (실제 데이터 기반)
-    y_m = np.linspace(0, Config.DOOR_WIDTH, 15)
+    x_m = np.linspace(0, Config.DOOR_WIDTH, 15)
     z_m = np.linspace(Config.DOOR_Z_BOTTOM, door_sys.geo_loader.max_z, 15)
-    Y, Z = np.meshgrid(y_m, z_m)
-    X_loc = np.zeros_like(Y)
+    X_len_mesh, Z_mesh = np.meshgrid(x_m, z_m)
+    Y_bulge_mesh = np.zeros_like(X_len_mesh)
     
-    for i in range(Y.shape[0]):
-        for j in range(Y.shape[1]):
-            X_loc[i,j] = door_sys.geo_loader.get_bulge_at(Y[i,j], Z[i,j])
+    for i in range(X_len_mesh.shape[0]):
+        for j in range(X_len_mesh.shape[1]):
+            Y_bulge_mesh[i,j] = door_sys.geo_loader.get_bulge_at(X_len_mesh[i,j], Z_mesh[i,j])
             
-    X_glob = X_loc * np.cos(stop_rad) + Y * np.sin(stop_rad)
-    Y_glob = -X_loc * np.sin(stop_rad) + Y * np.cos(stop_rad)
+    # 회전 변환 (Local -> Global)
+    X_glob = X_len_mesh * np.sin(stop_rad) + Y_bulge_mesh * np.cos(stop_rad)
+    Y_glob = X_len_mesh * np.cos(stop_rad) - Y_bulge_mesh * np.sin(stop_rad)
     
-    ax2.plot_surface(X_glob, Y_glob, Z, color='green', alpha=0.2)
+    ax2.plot_surface(X_glob, Y_glob, Z_mesh, color='green', alpha=0.2)
     
     # 장애물
     for t in trackers:
